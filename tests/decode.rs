@@ -291,6 +291,43 @@ fn test_ignored_any_eof_loop() {
 }
 
 #[test]
+fn test_ignored_any_indefinite_string_chunks() {
+    fn skip(bytes: &[u8]) -> bool {
+        dec::IgnoredAny::decode(&mut SliceReader::new(bytes)).is_ok()
+    }
+
+    // well-formed indefinite-length strings (RFC 8949, Appendix A)
+    assert!(skip(&[0x5f, 0xff]));
+    assert!(skip(&[0x5f, 0x42, 0x01, 0x02, 0x43, 0x03, 0x04, 0x05, 0xff]));
+    assert!(skip(b"\x7f\x65strea\x64ming\xff"));
+
+    // the skipped string is fully consumed: [_ (_ h'01'), 2]
+    let buf = [0x9f, 0x5f, 0x41, 0x01, 0xff, 0x02, 0xff];
+    let mut reader = SliceReader::new(&buf);
+    assert!(types::Array::len(&mut reader).unwrap().is_none());
+    dec::IgnoredAny::decode(&mut reader).unwrap();
+    assert_eq!(u8::decode(&mut reader).unwrap(), 2);
+    assert!(dec::is_break(&mut reader).unwrap());
+
+    // chunks that are not definite-length strings of the same major type
+    // are not well-formed (RFC 8949, Appendix F), as Value::decode reports
+    for bad in [
+        &[0x5f, 0x00, 0xff][..],
+        &[0x5f, 0x21, 0xff],
+        &[0x5f, 0x61, 0x00, 0xff],
+        &[0x5f, 0x80, 0xff],
+        &[0x5f, 0xa0, 0xff],
+        &[0x5f, 0xc0, 0x00, 0xff],
+        &[0x7f, 0x41, 0x00, 0xff],
+        &[0x5f, 0x5f, 0x41, 0x00, 0xff, 0xff],
+        &[0x7f, 0x7f, 0x61, 0x00, 0xff, 0xff],
+    ] {
+        assert!(Value::decode(&mut SliceReader::new(bad)).is_err(), "{:02x?}", bad);
+        assert!(!skip(bad), "{:02x?}", bad);
+    }
+}
+
+#[test]
 fn test_cov_case() {
     let mut buf = BufWriter::new(Vec::new());
 

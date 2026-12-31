@@ -874,19 +874,27 @@ impl<'de> Decode<'de> for IgnoredAny {
                 };
                 skip_exact(name, reader, skip + 1)?;
             },
-            major @ major::BYTES | major @ major::STRING |
+            major @ major::BYTES | major @ major::STRING => {
+                if let Some(len) = decode_len(TypeNum::new(name, major), reader)? {
+                    skip_exact(name, reader, len)?;
+                } else {
+                    // followed by a series of zero or more strings of
+                    // the specified type ("chunks") that have **definite lengths**
+                    while !is_break(reader)? {
+                        let len = decode_len(TypeNum::new(name, major), reader)?
+                            .ok_or_else(|| Error::require_length(name, None))?;
+                        skip_exact(name, reader, len)?;
+                    }
+                }
+            },
             major @ major::ARRAY | major @ major::MAP => {
                 if let Some(len) = decode_len(TypeNum::new(name, major), reader)? {
-                    match major {
-                        major::BYTES | major::STRING => skip_exact(name, reader, len)?,
-                        major::ARRAY | major::MAP => for _ in 0..len {
-                            let _ignore = IgnoredAny::decode(reader)?;
+                    for _ in 0..len {
+                        let _ignore = IgnoredAny::decode(reader)?;
 
-                            if major == major::MAP {
-                                let _ignore = IgnoredAny::decode(reader)?;
-                            }
-                        },
-                        _ => ()
+                        if major == major::MAP {
+                            let _ignore = IgnoredAny::decode(reader)?;
+                        }
                     }
                 } else {
                     while !is_break(reader)? {
